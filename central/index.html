@@ -491,8 +491,25 @@ async function init(){
     if (ev === "PASSWORD_RECOVERY") { show("auth"); telaNovaSenha(); return; }
     if (ev === "SIGNED_OUT") { user = me = null; telaLogin(); }
   });
-  const { data: { session } } = await sb.auth.getSession();
+  if (!(await bancoNoAr())) return telaSemBanco();
+  let session = null;
+  try { session = (await Promise.race([sb.auth.getSession(), new Promise((_, r) => setTimeout(() => r(new Error("tempo")), 10000))])).data.session; }
+  catch (e) { return telaSemBanco(); }
   if (session && !location.hash.includes("type=recovery")) entrar(session.user); else if (!location.hash.includes("type=recovery")) telaLogin();
+}
+async function bancoNoAr(){
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(S.supabaseUrl + "/auth/v1/health", { headers: { apikey: S.supabaseKey }, signal: ctl.signal });
+    clearTimeout(t); return r.ok;
+  } catch (e) { return false; }
+}
+function telaSemBanco(){
+  show("auth");
+  $("#authBody").innerHTML = `<h1>Não consegui falar com o banco de dados</h1>
+    <p class="sub">A internet pode ter caído, ou o banco (Supabase) foi <b>pausado por falta de uso</b>. No plano gratuito isso acontece depois de alguns dias parado.</p>
+    <p class="sub">Para reativar: entre em <b>supabase.com</b> → projeto <b>avalia-brasil-central</b> → <b>Restore project</b>. Leva uns 2 minutos e nenhum dado se perde.</p>
+    <button class="btn full" onclick="location.reload()">Tentar de novo</button>`;
 }
 
 async function entrar(u){
