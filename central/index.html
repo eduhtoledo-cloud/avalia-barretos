@@ -434,6 +434,45 @@ const somaMes = (ym, d) => { let [y,m] = ym.split("-").map(Number); m += d; whil
 const dia = d => { const [y,m,dd] = d.split("-"); return { d: dd, m: MESES[+m-1] }; };
 const soma = (arr, f) => arr.reduce((a,x) => a + (Number(f(x))||0), 0);
 const toast = t => { const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2200); };
+const MSG_PADRAO = "Oi, tudo bem? Aqui é {vendedor}, da Avalia Brasil 😊\nVi o {empresa} no Google e reparei que vocês {frase_avaliacoes}{comparacao}.\nPosso te mostrar em 1 minuto como fazer os clientes avaliarem logo depois do atendimento, sem precisar ficar pedindo?";
+const celular = tel => { let n = String(tel || "").replace(/\D/g, ""); if (n.startsWith("55") && n.length >= 12) n = n.slice(2); return n.length === 11 && n[2] === "9"; };
+// dados de uma empresa (cliente da carteira ou resultado da prospecção) + o concorrente da região com mais avaliações
+function ctxEmpresa(e){
+  const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+  const seg = norm(e.segmento), cid = norm(e.cidade);
+  const cands = [];
+  PROSP.res.forEach(x => { if (x.id !== e.place_id && x.name !== e.empresa) cands.push({ nome: x.name, total: x.count || 0, seg: norm(x.type), cid: norm(x.cidade), daBusca: true }); });
+  clientes.forEach(c => { if (c.id === e.id) return; const hs = hist.filter(h => h.cliente_id === c.id); const u = hs[hs.length - 1]; if (u) cands.push({ nome: c.empresa, total: u.total, seg: norm(c.segmento), cid: norm(c.cidade) }); });
+  const mesmo = cands.filter(x => (!cid || !x.cid || x.cid === cid) && (x.daBusca || !seg || !x.seg || x.seg === seg));
+  const top = mesmo.sort((a, b) => b.total - a.total)[0];
+  return { empresa: e.empresa, avaliacoes: e.avaliacoes, nota: e.nota, segmento: e.segmento || "", cidade: e.cidade || "", concorrente: top && top.total > (e.avaliacoes || 0) ? top : null };
+}
+function msgProspeccao(e){
+  const x = ctxEmpresa(e), n = x.avaliacoes;
+  const frase = n == null ? "estão no Google" : n === 0 ? "ainda não têm avaliações" : n < 20 ? `têm só ${n} avaliaç${n === 1 ? "ão" : "ões"}` : `têm ${n} avaliações`;
+  const comp = x.concorrente && n != null ? `, enquanto o ${x.concorrente.nome} aqui da região já tem ${x.concorrente.total}` : "";
+  const ws = ((me && me.nome) || "").trim().split(/\s+/).filter(Boolean);
+  const vend = (ws.length >= 3 ? ws.slice(0, 2) : ws).join(" ") || "a equipe";
+  const t = (EMP && EMP.msg_prospeccao) || MSG_PADRAO;
+  return t.replace(/\{vendedor\}/g, vend).replace(/\{empresa\}/g, x.empresa || "seu negócio").replace(/\{frase_avaliacoes\}/g, frase)
+    .replace(/\{comparacao\}/g, comp).replace(/\{avaliacoes\}/g, n == null ? "" : n).replace(/\{concorrente\}/g, x.concorrente ? x.concorrente.nome : "")
+    .replace(/\{maior\}/g, x.concorrente ? x.concorrente.total : "").replace(/\{nota\}/g, x.nota ? String(x.nota).replace(".", ",") : "")
+    .replace(/\{segmento\}/g, (x.segmento || "").toLowerCase()).replace(/\{cidade\}/g, x.cidade);
+}
+const ultAvalCli = cid => { const hs = hist.filter(h => h.cliente_id === cid); return hs[hs.length - 1]; };
+const dadosCli = c => { const u = ultAvalCli(c.id); return { id: c.id, empresa: c.empresa, segmento: c.segmento, cidade: c.cidade, place_id: c.place_id, avaliacoes: u ? u.total : null, nota: u ? u.rating : null }; };
+const primeiraAbordagem = c => c.status === "lead" && !ativs.some(a => a.cliente_id === c.id);
+const linkWa = (tel, texto) => { const z = zap(tel); return z ? z + (texto ? "?text=" + encodeURIComponent(texto) : "") : ""; };
+// registra o 1º contato e anda o lead no funil (chamado ao clicar no WhatsApp de prospecção)
+async function registrarAbordagem(cid){
+  try {
+    const nova = await salvar("atividades", { cliente_id: cid, tipo: "whatsapp", quando: new Date().toISOString(), feito: true, obs: "1ª mensagem de prospecção" });
+    ativs.push(nova);
+    const c = clientes.find(x => x.id === cid);
+    if (c && c.status === "lead") { await salvar("clientes", { status: "contato" }, cid); c.status = "contato"; }
+    toast("1º contato registrado · lead em Contato feito");
+  } catch (e) {}
+}
 const zap = tel => { let n = String(tel||"").replace(/\D/g,""); if (!n) return ""; if (n.length <= 11) n = "55" + n; return "https://wa.me/" + n; };
 
 const ICON = {
@@ -1095,7 +1134,7 @@ function abrirCliente(id){
   const hist = vendas.filter(v => v.cliente_id === id);
   const tz = zap(c.telefone);
   modal(id ? c.empresa : "Novo cliente", `
-    ${id ? `<div class="qa">${tz ? `<a class="btn sm" style="background:#25D366" href="${tz}" target="_blank" rel="noopener">WhatsApp</a>` : ""}${c.google_link ? `<a class="btn ghost sm" href="${esc(c.google_link)}" target="_blank" rel="noopener">Ver no Google</a>` : ""}<button type="button" class="btn ghost sm" id="vendaCli">+ Venda</button></div>` : ""}
+    ${id ? `<div class="qa">${tz ? (primeiraAbordagem(c) ? `<a class="btn sm" style="background:#25D366" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-abordar="${c.id}">💬 Abordar no WhatsApp</a>` : `<a class="btn sm" style="background:#25D366" href="${tz}" target="_blank" rel="noopener">WhatsApp</a>`) : ""}${c.google_link ? `<a class="btn ghost sm" href="${esc(c.google_link)}" target="_blank" rel="noopener">Ver no Google</a>` : ""}<button type="button" class="btn ghost sm" id="vendaCli">+ Venda</button></div>` : ""}
     <label class="f"><span>Empresa</span></label>
     <div class="ac"><input class="in" name="empresa" required value="${esc(c.empresa||"")}" placeholder="Digite o nome — busca no Google" autocomplete="off"></div>
     <div id="vincBox"></div>
@@ -1665,7 +1704,7 @@ function telaCRM(){
       <b>${esc(c.empresa)}</b>
       <small>${esc([c.segmento, c.cidade].filter(Boolean).join(" · ") || "—")}${av ? ` · ⭐ ${av.rating != null ? String(av.rating).replace(".", ",") : "—"} (${av.total})` : ""}</small>
       ${pa ? `<div class="prox ${late ? "late" : ""}">${TIPOS_ATIV[pa.tipo]} ${fmtDT(pa.quando)}${late ? " · atrasado" : ""}</div>` : ["lead","contato","agendado","negociando"].includes(c.status) ? `<div class="prox" style="color:var(--muted)">Sem próximo passo</div>` : ""}
-      <div class="kact">${zap(c.telefone) ? `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>` : ""}${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}</div></div>`;
+      <div class="kact">${zap(c.telefone) ? (primeiraAbordagem(c) ? `<a class="wa" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-stop data-abordar="${c.id}" title="Abre o WhatsApp com a 1ª mensagem pronta">💬 Abordar</a>` : `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>`) : ""}${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}</div></div>`;
   };
   $("#view").innerHTML = `
     <div class="top"><h2>Clientes</h2>${abasClientes()}</div>
@@ -1748,7 +1787,7 @@ function telaProsp(){
   const fora = lista.filter(p => !naCarteira(p));
   const oport = lista.filter(p => p.count < 20).length;
   $("#view").innerHTML = `
-    <div class="top"><h2>Prospecção</h2></div>
+    <div class="top"><h2>Prospecção</h2>${me.papel === "admin" ? `<button class="btn ghost sm" id="pMsg">✏️ Mensagem de abordagem</button>` : ""}</div>
     <div class="card" style="margin-bottom:14px">
       <div class="pform">
         <input class="in" id="pSeg" list="dlSegs" placeholder="Segmento (ex.: Barbearia)" value="${esc(PROSP.seg)}">
@@ -1778,7 +1817,7 @@ function telaProsp(){
         <div class="s">⭐ ${p.rating != null ? String(p.rating).replace(".", ",") : "sem nota"} · <b>${p.count} avaliações</b> · ${esc(p.type)}${p.phone ? " · " + esc(p.phone) : " · sem telefone"}</div>
         <div class="s">${esc(p.address)}${p.maps ? ` · <a class="link" href="${esc(p.maps)}" target="_blank" rel="noopener">ver no Google</a>` : ""}</div>
       </div>
-      <div>${ja ? `<span class="pill p-${ja.status}" style="cursor:pointer" data-cli="${ja.id}">${ST_CLI[ja.status]}</span>` : `<button class="btn sm" data-imp="${p.id}">+ Lead</button>`}</div></div>`; }).join("") || `<div class="empty"><b>Nenhum resultado com esses filtros</b></div>`}</div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${celular(p.phone) && (!ja || primeiraAbordagem(ja)) ? `<button class="btn sm" style="background:#25D366" data-pwa="${p.id}" title="Abre o WhatsApp com a 1ª mensagem pronta e já coloca no funil">💬 WhatsApp</button>` : ""}${ja ? `<span class="pill p-${ja.status}" style="cursor:pointer" data-cli="${ja.id}">${ST_CLI[ja.status]}</span>` : `<button class="btn ghost sm" data-imp="${p.id}">+ Lead</button>`}</div></div>`; }).join("") || `<div class="empty"><b>Nenhum resultado com esses filtros</b></div>`}</div>
     ${PROSP.token ? `<div style="text-align:center;margin-top:12px"><button class="btn ghost" id="pMais" ${buscandoProsp ? "disabled" : ""}>Buscar mais 20</button></div>` : ""}` : `
     <div class="empty card"><b>Comece escolhendo um segmento e a cidade</b>Ex.: “Barbearia” em “Barretos”. A lista vem ordenada das que têm menos avaliações para as que têm mais.</div>`}`;
   const go = () => { PROSP.seg = $("#pSeg").value; PROSP.cidade = $("#pCid").value; buscarProsp(false); };
@@ -1792,6 +1831,17 @@ function telaProsp(){
   const m = $("#pMais"); if (m) m.onclick = () => buscarProsp(true);
   const td = $("#pTodos"); if (td) td.onclick = () => { if (confirm(`Trazer ${fora.length} empresas para a carteira como lead?`)) { td.disabled = true; importarLeads(fora); } };
   document.querySelectorAll("[data-imp]").forEach(b => b.onclick = () => { b.disabled = true; b.textContent = "…"; importarLeads(PROSP.res.filter(p => p.id === b.dataset.imp)); });
+  document.querySelectorAll("[data-pwa]").forEach(b => b.onclick = async () => {
+    const p = PROSP.res.find(x => x.id === b.dataset.pwa); if (!p) return;
+    const texto = msgProspeccao({ empresa: p.name, segmento: p.type, cidade: p.cidade, place_id: p.id, avaliacoes: p.count, nota: p.rating });
+    window.open(linkWa(p.phone, texto), "_blank", "noopener");   // abre na hora (antes de qualquer espera, para o navegador não bloquear)
+    b.disabled = true; b.textContent = "…";
+    let c = naCarteira(p);
+    if (!c) { await importarLeads([p]); c = naCarteira(p); }
+    if (c && primeiraAbordagem(c)) await registrarAbordagem(c.id);
+    await carregar(); telaProsp();
+  });
+  const pm = $("#pMsg"); if (pm) pm.onclick = abrirMsgProsp;
   ligarLinhas();
 }
 
@@ -1932,6 +1982,30 @@ function modal(titulo, corpo, aoSalvar, aoExcluir){
 }
 const d0 = $("#dlg"); d0.addEventListener("click", e => { if (e.target === d0) d0.close(); });
 
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-abordar]"); if (!a) return;
+  const cid = +a.dataset.abordar;
+  setTimeout(async () => { await registrarAbordagem(cid); await carregar(); if (!$("#dlg").open) render(); else pendente = true; }, 50);
+});
+function abrirMsgProsp(){
+  const exemplo = PROSP.res[0] ? { empresa: PROSP.res[0].name, segmento: PROSP.res[0].type, cidade: PROSP.res[0].cidade, place_id: PROSP.res[0].id, avaliacoes: PROSP.res[0].count, nota: PROSP.res[0].rating }
+    : { empresa: "Salão Exemplo", segmento: "Salão de beleza", cidade: "Barretos", avaliacoes: 8 };
+  modal("Mensagem de abordagem (1º contato)", `
+    <p class="hint" style="margin:12px 0 6px">A central troca as palavras entre chaves pelos dados de cada empresa na hora de abrir o WhatsApp:</p>
+    <p class="hint" style="line-height:1.7"><b>{vendedor}</b> seu nome (ex.: Ana Flávia) · <b>{empresa}</b> nome da empresa · <b>{frase_avaliacoes}</b> "têm só 8 avaliações" / "ainda não têm avaliações" · <b>{comparacao}</b> ", enquanto o X aqui da região já tem 120" (some sozinho se não houver dado) · <b>{avaliacoes}</b> · <b>{nota}</b> · <b>{concorrente}</b> · <b>{maior}</b> · <b>{segmento}</b> · <b>{cidade}</b></p>
+    <label class="f"><span>Texto</span><textarea class="in" name="msg" style="min-height:170px">${esc((EMP && EMP.msg_prospeccao) || MSG_PADRAO)}</textarea></label>
+    <button type="button" class="btn ghost sm" id="msgPadrao" style="margin-top:8px">Voltar ao texto padrão</button>
+    <label class="f"><span>Prévia com ${esc(exemplo.empresa)}</span></label>
+    <div id="msgPrev" style="white-space:pre-wrap;background:#E7F6EE;border-radius:12px;padding:12px;font-size:14px;line-height:1.45"></div>`,
+  async f => {
+    const { error } = await sb.from("empresa").update({ msg_prospeccao: f.msg.value.trim() || null }).eq("id", 1);
+    if (error) { toast("Não salvou: " + error.message); throw error; }
+    return "Mensagem de abordagem salva";
+  });
+  const f = $("#dlg form");
+  const prev = () => { const salvo = EMP ? EMP.msg_prospeccao : null; if (EMP) EMP.msg_prospeccao = f.msg.value; $("#msgPrev").textContent = msgProspeccao(exemplo); if (EMP) EMP.msg_prospeccao = salvo; };
+  f.msg.oninput = prev; $("#msgPadrao").onclick = () => { f.msg.value = MSG_PADRAO; prev(); }; prev();
+}
 function ligarLinhas(){
   document.querySelectorAll("[data-venda]").forEach(r => r.onclick = () => abrirVenda(+r.dataset.venda));
   document.querySelectorAll("[data-cli]").forEach(r => r.onclick = () => abrirCliente(+r.dataset.cli));
