@@ -225,6 +225,7 @@ dialog::backdrop{background:rgba(11,15,25,.55)}
 .kcard .kact{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .kcard .kact a,.kcard .kact button{font-size:12px;font-weight:700;padding:4px 8px;border-radius:7px;background:var(--bg);color:var(--ink);text-decoration:none}
 .kcard .kact a.wa{background:#25D366;color:#fff}
+.kcol-sc{background:#FFF7F0}
 .kcard .sctag{display:inline-block;margin-top:6px;font-size:11px;font-weight:700;color:#C2410C;background:#FFF1E6;border-radius:6px;padding:2px 6px}
 .li.sc{grid-template-columns:1fr auto}
 .scact{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:360px}
@@ -1808,21 +1809,26 @@ function telaCRM(){
     return `<div class="kcard" draggable="true" data-k="${c.id}">
       <b>${esc(c.empresa)}</b>
       <small>${esc([c.segmento, c.cidade].filter(Boolean).join(" · ") || "—")}${av ? ` · ⭐ ${av.rating != null ? String(av.rating).replace(".", ",") : "—"} (${av.total})` : ""}</small>
-      ${c.sem_contato ? `<span class="sctag">📍 sem contato</span>` : ""}
+      ${c.sem_contato ? `<span class="sctag">${motivosSC(c).map(k => MOT_SC[k]).join(" · ") || "📍 sem contato"}</span>` : ""}
       ${pa ? `<div class="prox ${late ? "late" : ""}">${TIPOS_ATIV[pa.tipo]} ${fmtDT(pa.quando)}${late ? " · atrasado" : ""}</div>` : ["lead","contato","agendado","negociando"].includes(c.status) ? `<div class="prox" style="color:var(--muted)">Sem próximo passo</div>` : ""}
-      <div class="kact">${zap(c.telefone) ? (primeiraAbordagem(c) ? `<a class="wa" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-stop data-abordar="${c.id}" title="Abre o WhatsApp com a 1ª mensagem pronta">💬 Abordar</a><button data-stop data-emsg="${c.id}" title="Editar a mensagem antes de enviar">✏️</button>` : `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>`) : ""}<button data-stop data-sc="${c.id}" title="Marcar: sem WhatsApp / número não existe / Google desatualizado" style="${c.sem_contato ? "background:#FFF1E6;color:#C2410C" : ""}">${c.sem_contato ? "📍 Marcada" : "📍 Sem contato"}</button>${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}</div></div>`;
+      <div class="kact">${zap(c.telefone) ? (primeiraAbordagem(c) ? `<a class="wa" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-stop data-abordar="${c.id}" title="Abre o WhatsApp com a 1ª mensagem pronta">💬 Abordar</a><button data-stop data-emsg="${c.id}" title="Editar a mensagem antes de enviar">✏️</button>` : `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>`) : ""}<button data-stop data-sc="${c.id}" title="Marcar: sem WhatsApp / número não existe / Google desatualizado" style="${c.sem_contato ? "background:#FFF1E6;color:#C2410C" : ""}">${c.sem_contato ? "📍 Motivo" : "📍 Sem contato"}</button>${c.sem_contato ? `<button data-stop data-scvolta="${c.id}" title="Tirar da coluna e voltar para ${ST_CLI[c.status]}">↩ Voltar ao funil</button>` : `${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}`}</div></div>`;
   };
   $("#view").innerHTML = `
     <div class="top"><h2>Clientes</h2>${abasClientes()}</div>
     <div class="tools"><input class="in" id="crmBusca" placeholder="Buscar no funil" value="${esc(F.crmBusca)}"><select class="in" id="crmVend"><option value="">Todos os responsáveis</option>${equipe.map(p => `<option value="${p.id}" ${F.crmVend===p.id?"selected":""}>${esc(p.nome||p.email)}</option>`).join("")}</select></div>
-    <div class="kanban">${ordem.map(st => { const cs = lista.filter(c => c.status === st); return `<div class="kcol" data-col="${st}">
+    <div class="kanban">${(() => { const cs = lista.filter(c => c.sem_contato); return `<div class="kcol kcol-sc" data-col="semcontato">
+      <h4><span class="pill p-oport">📍 Sem contato / Google</span><span class="hint">${cs.length}</span></h4>
+      <div class="kbody">${cs.map(card).join("") || `<p class="hint" style="padding:6px 4px">Arraste para cá as empresas sem WhatsApp, com número que não existe ou com o Google desatualizado</p>`}</div></div>`; })()}${ordem.map(st => { const cs = lista.filter(c => c.status === st && !c.sem_contato); return `<div class="kcol" data-col="${st}">
       <h4><span class="pill p-${st}">${ST_CLI[st]}</span><span class="hint">${cs.length}</span></h4>
       <div class="kbody">${cs.map(card).join("") || `<p class="hint" style="padding:6px 4px">Arraste um card para cá</p>`}</div></div>`; }).join("")}</div>
-    <p class="hint">Arraste os cards entre as colunas (ou use ‹ ›). Toque no card para abrir o cliente e registrar ligação, visita, call ou reunião.</p>`;
+    <p class="hint">Arraste os cards entre as colunas (ou use ‹ ›). A 1ª coluna, <b>📍 Sem contato / Google</b>, guarda as empresas que precisam de visita ou de atualização do Google: arraste o card para lá e escolha o motivo; para tirar, arraste de volta para uma etapa. Toque no card para abrir o cliente.</p>`;
   ligarAbasClientes();
   $("#crmBusca").oninput = e => { F.crmBusca = e.target.value; const p = e.target.selectionStart; telaCRM(); const i = $("#crmBusca"); i.focus(); i.setSelectionRange(p, p); };
   $("#crmVend").onchange = e => { F.crmVend = e.target.value; telaCRM(); };
-  const mover = async (cid, st) => { const c = clientes.find(x => x.id === cid); if (!c || c.status === st) return; c.status = st; telaCRM(); try { await salvar("clientes", { status: st }, cid); toast(esc(c.empresa) + " → " + ST_CLI[st]); } catch (e) { await carregar(); telaCRM(); } };
+  const mover = async (cid, st) => { const c = clientes.find(x => x.id === cid); if (!c) return;
+    if (st === "semcontato") { if (!c.sem_contato) marcarSemContato({ c }); return; }
+    if (c.sem_contato) { await sairSemContato(c, { status: st }, c.empresa + " → " + ST_CLI[st]); return; }
+    if (c.status === st) return; c.status = st; telaCRM(); try { await salvar("clientes", { status: st }, cid); toast(esc(c.empresa) + " → " + ST_CLI[st]); } catch (e) { await carregar(); telaCRM(); } };
   document.querySelectorAll(".kcard").forEach(k => {
     k.onclick = e => { if (e.target.closest("[data-mv],[data-stop]")) return; abrirCliente(+k.dataset.k); };
     k.ondragstart = e => { e.dataTransfer.setData("text/plain", k.dataset.k); e.dataTransfer.effectAllowed = "move"; };
@@ -1830,6 +1836,7 @@ function telaCRM(){
   document.querySelectorAll("[data-mv]").forEach(b => b.onclick = e => { e.stopPropagation(); mover(+b.dataset.mv, b.dataset.to); });
   document.querySelectorAll("[data-emsg]").forEach(b => b.onclick = e => { e.stopPropagation(); editarMsgWa({ c: clientes.find(x => x.id === +b.dataset.emsg) }); });
   document.querySelectorAll("[data-sc]").forEach(b => b.onclick = e => { e.stopPropagation(); marcarSemContato({ c: clientes.find(x => x.id === +b.dataset.sc) }); });
+  document.querySelectorAll("[data-scvolta]").forEach(b => b.onclick = e => { e.stopPropagation(); const c = clientes.find(x => x.id === +b.dataset.scvolta); sairSemContato(c, null, c.empresa + " voltou para " + ST_CLI[c.status]); });
   document.querySelectorAll(".kcol").forEach(col => {
     col.ondragover = e => { e.preventDefault(); col.classList.add("over"); };
     col.ondragleave = () => col.classList.remove("over");
