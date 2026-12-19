@@ -1813,15 +1813,17 @@ function telaCRM(){
       ${pa ? `<div class="prox ${late ? "late" : ""}">${TIPOS_ATIV[pa.tipo]} ${fmtDT(pa.quando)}${late ? " · atrasado" : ""}</div>` : ["lead","contato","agendado","negociando"].includes(c.status) ? `<div class="prox" style="color:var(--muted)">Sem próximo passo</div>` : ""}
       <div class="kact">${zap(c.telefone) ? (primeiraAbordagem(c) ? `<a class="wa" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-stop data-abordar="${c.id}" title="Abre o WhatsApp com a 1ª mensagem pronta">💬 Abordar</a><button data-stop data-emsg="${c.id}" title="Editar a mensagem antes de enviar">✏️</button>` : `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>`) : ""}<button data-stop data-sc="${c.id}" title="Marcar: sem WhatsApp / número não existe / Google desatualizado" style="${c.sem_contato ? "background:#FFF1E6;color:#C2410C" : ""}">${c.sem_contato ? "📍 Motivo" : "📍 Sem contato"}</button>${c.sem_contato ? `<button data-stop data-scvolta="${c.id}" title="Tirar da coluna e voltar para ${ST_CLI[c.status]}">↩ Voltar ao funil</button>` : `${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}`}</div></div>`;
   };
+  const colSC = () => { const cs = lista.filter(c => c.sem_contato); return `<div class="kcol kcol-sc" data-col="semcontato">
+      <h4><span class="pill p-oport">📍 Sem contato / Google</span><span class="hint">${cs.length}</span></h4>
+      <div class="kbody">${cs.map(card).join("") || `<p class="hint" style="padding:6px 4px">Toda empresa marcada como 📍 Sem contato vem para cá sozinha. Também dá para arrastar um card para cá.</p>`}</div></div>`; };
+  const colStatus = st => { const cs = lista.filter(c => c.status === st && !c.sem_contato); return `<div class="kcol" data-col="${st}">
+      <h4><span class="pill p-${st}">${ST_CLI[st]}</span><span class="hint">${cs.length}</span></h4>
+      <div class="kbody">${cs.map(card).join("") || `<p class="hint" style="padding:6px 4px">Arraste um card para cá</p>`}</div></div>`; };
   $("#view").innerHTML = `
     <div class="top"><h2>Clientes</h2>${abasClientes()}</div>
     <div class="tools"><input class="in" id="crmBusca" placeholder="Buscar no funil" value="${esc(F.crmBusca)}"><select class="in" id="crmVend"><option value="">Todos os responsáveis</option>${equipe.map(p => `<option value="${p.id}" ${F.crmVend===p.id?"selected":""}>${esc(p.nome||p.email)}</option>`).join("")}</select></div>
-    <div class="kanban">${(() => { const cs = lista.filter(c => c.sem_contato); return `<div class="kcol kcol-sc" data-col="semcontato">
-      <h4><span class="pill p-oport">📍 Sem contato / Google</span><span class="hint">${cs.length}</span></h4>
-      <div class="kbody">${cs.map(card).join("") || `<p class="hint" style="padding:6px 4px">Arraste para cá as empresas sem WhatsApp, com número que não existe ou com o Google desatualizado</p>`}</div></div>`; })()}${ordem.map(st => { const cs = lista.filter(c => c.status === st && !c.sem_contato); return `<div class="kcol" data-col="${st}">
-      <h4><span class="pill p-${st}">${ST_CLI[st]}</span><span class="hint">${cs.length}</span></h4>
-      <div class="kbody">${cs.map(card).join("") || `<p class="hint" style="padding:6px 4px">Arraste um card para cá</p>`}</div></div>`; }).join("")}</div>
-    <p class="hint">Arraste os cards entre as colunas (ou use ‹ ›). A 1ª coluna, <b>📍 Sem contato / Google</b>, guarda as empresas que precisam de visita ou de atualização do Google: arraste o card para lá e escolha o motivo; para tirar, arraste de volta para uma etapa. Toque no card para abrir o cliente.</p>`;
+    <div class="kanban">${ordem.map(st => colStatus(st) + (st === "lead" ? colSC() : "")).join("")}</div>
+    <p class="hint">Arraste os cards entre as colunas (ou use ‹ ›). A coluna <b>📍 Sem contato / Google</b> (depois de Lead) recebe sozinha toda empresa marcada como sem contato: são as que precisam de visita ou de atualização do Google. Para tirar, arraste de volta para uma etapa ou use ↩ Voltar ao funil. Toque no card para abrir o cliente.</p>`;
   ligarAbasClientes();
   $("#crmBusca").oninput = e => { F.crmBusca = e.target.value; const p = e.target.selectionStart; telaCRM(); const i = $("#crmBusca"); i.focus(); i.setSelectionRange(p, p); };
   $("#crmVend").onchange = e => { F.crmVend = e.target.value; telaCRM(); };
