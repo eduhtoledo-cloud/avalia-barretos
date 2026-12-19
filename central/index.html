@@ -222,9 +222,14 @@ dialog::backdrop{background:rgba(11,15,25,.55)}
 .kcard small{display:block;font-size:12px;color:var(--muted);margin-top:3px}
 .kcard .prox{font-size:12px;margin-top:6px;font-weight:600;color:var(--violet)}
 .kcard .prox.late{color:var(--bad)}
-.kcard .kact{display:flex;gap:6px;margin-top:8px}
+.kcard .kact{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
 .kcard .kact a,.kcard .kact button{font-size:12px;font-weight:700;padding:4px 8px;border-radius:7px;background:var(--bg);color:var(--ink);text-decoration:none}
 .kcard .kact a.wa{background:#25D366;color:#fff}
+.kcard .sctag{display:inline-block;margin-top:6px;font-size:11px;font-weight:700;color:#C2410C;background:#FFF1E6;border-radius:6px;padding:2px 6px}
+.li.sc{grid-template-columns:1fr auto}
+.scact{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:360px}
+.scact a{text-decoration:none}
+@media (max-width:700px){ .li.sc{grid-template-columns:1fr} .scact{justify-content:flex-start;max-width:none} }
 .atv{margin-top:16px;border:1px solid var(--line);border-radius:12px;padding:12px}
 .atv-form{display:grid;grid-template-columns:1fr 1.3fr;gap:8px}
 .atv-li{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
@@ -473,6 +478,67 @@ async function registrarAbordagem(cid){
     toast("1º contato registrado · lead em Contato feito");
   } catch (e) {}
 }
+// ✏️ editar a 1ª mensagem antes de abrir o WhatsApp (c = cliente da carteira, p = resultado da prospecção)
+function editarMsgWa({ c, p }){
+  const tel = c ? c.telefone : p.phone;
+  const texto = c ? msgProspeccao(dadosCli(c)) : msgProspeccao({ empresa: p.name, segmento: p.type, cidade: p.cidade, place_id: p.id, avaliacoes: p.count, nota: p.rating });
+  modal("Mensagem para " + (c ? c.empresa : p.name), `
+    <label class="f"><span>Edite o texto antes de enviar (só para esta empresa)</span><textarea class="in" name="msg" style="min-height:190px">${esc(texto)}</textarea></label>
+    <p class="hint">Ao tocar em Abrir no WhatsApp, a conversa abre com este texto e o 1º contato fica registrado no funil.${me.papel === "admin" ? ` Para mudar o texto de todas as empresas, use <a class="link" href="#" id="msgGeral">editar o texto padrão</a>.` : ""}</p>`,
+  async f => {
+    window.open(linkWa(tel, f.msg.value.trim()), "_blank", "noopener");   // abre na hora, antes de qualquer espera
+    let cli = c;
+    if (!cli && p) { cli = naCarteira(p); if (!cli) { await importarLeads([p]); cli = naCarteira(p); } }
+    if (cli && primeiraAbordagem(cli)) await registrarAbordagem(cli.id);
+    return "WhatsApp aberto";
+  });
+  $("#dlg [data-ok]").textContent = "💬 Abrir no WhatsApp";
+  $("#dlg [data-ok]").style.background = "#25D366";
+  const g = $("#msgGeral"); if (g) g.onclick = e => { e.preventDefault(); $("#dlg").close(); abrirMsgProsp(); };
+}
+
+/* ===== empresas sem contato / Google desatualizado ===== */
+const MOT_SC = { sem_whats: "Sem WhatsApp", numero: "Número não existe / de outra pessoa", google: "Google desatualizado", fechou: "Pode ter fechado" };
+const motivosSC = c => String(c.sem_contato_motivo || "").split(",").filter(k => MOT_SC[k]);
+const semContato = () => clientes.filter(c => c.sem_contato);
+// marca (ou edita) uma empresa como sem contato. c = cliente da carteira; p = resultado da prospecção ainda fora da carteira
+function marcarSemContato({ c, p }){
+  const atual = c ? motivosSC(c) : [];
+  const sugest = atual.length ? atual : (!(c ? c.telefone : p.phone) || !celular(c ? c.telefone : p.phone)) ? ["sem_whats"] : [];
+  const nome = c ? c.empresa : p.name;
+  modal("📍 Sem contato · " + nome, `
+    <p class="hint" style="margin-top:10px">A empresa vai para a lista <b>Clientes › 📍 Sem contato</b> (continua na mesma etapa do funil). Use para lembrar de ir até lá ou de arrumar o Google dela.</p>
+    <label class="f"><span>Motivo (pode marcar mais de um)</span></label>
+    <div class="seg" id="scMot" style="flex-wrap:wrap">${Object.entries(MOT_SC).map(([k, t]) => `<button type="button" data-mt="${k}" class="${sugest.includes(k) ? "on" : ""}">${t}</button>`).join("")}</div>
+    <label class="f"><span>Observação (opcional)</span><input class="in" name="nota" placeholder="Ex.: liguei 3x e caiu na caixa; perfil sem fotos desde 2019"></label>`,
+  async f => {
+    const mot = [...document.querySelectorAll("#scMot button.on")].map(b => b.dataset.mt);
+    if (!mot.length) { toast("Marque pelo menos um motivo"); throw new Error("motivo"); }
+    let cli = c;
+    if (!cli) { await importarLeads([p]); cli = naCarteira(p); if (!cli) throw new Error("import"); }
+    const nota = f.nota.value.trim();
+    const dados = { sem_contato: true, sem_contato_motivo: mot.join(","), sem_contato_em: cli.sem_contato && cli.sem_contato_em ? cli.sem_contato_em : new Date().toISOString() };
+    if (nota) dados.obs = ((cli.obs ? cli.obs + "\n" : "") + "📍 " + new Date().toLocaleDateString("pt-BR") + ": " + nota);
+    await salvar("clientes", dados, cli.id);
+    return "📍 " + nome + " está na lista Sem contato";
+  });
+  document.querySelectorAll("#scMot button").forEach(b => b.onclick = () => b.classList.toggle("on"));
+}
+async function sairSemContato(c, extra, msg){
+  try { await salvar("clientes", Object.assign({ sem_contato: false, sem_contato_motivo: null, sem_contato_em: null }, extra || {}), c.id); await carregar(); render(); toast(msg); } catch (e) {}
+}
+function acheiContato(c){
+  modal("✅ Achei o contato · " + c.empresa, `
+    <label class="f"><span>WhatsApp novo</span><input class="in" name="tel" inputmode="tel" required placeholder="(17) 99999-9999" value=""></label>
+    <label class="f"><span>Nome do dono/gerente (opcional)</span><input class="in" name="contato" value="${esc(c.contato || "")}"></label>
+    <p class="hint">A empresa sai da lista Sem contato e volta para o funil com o botão de WhatsApp funcionando.</p>`,
+  async f => {
+    const tel = f.tel.value.trim(); if (!zap(tel)) { toast("Número inválido"); throw new Error("tel"); }
+    const ant = c.telefone ? `\n📞 Número antigo (não funcionava): ${c.telefone}` : "";
+    await salvar("clientes", { telefone: tel, contato: f.contato.value.trim() || c.contato || null, sem_contato: false, sem_contato_motivo: null, sem_contato_em: null, obs: ((c.obs || "") + ant).trim() || null }, c.id);
+    return "Contato salvo · " + c.empresa + " voltou para o funil";
+  });
+}
 const zap = tel => { let n = String(tel||"").replace(/\D/g,""); if (!n) return ""; if (n.length <= 11) n = "55" + n; return "https://wa.me/" + n; };
 
 const ICON = {
@@ -491,7 +557,7 @@ const S = window.CENTRAL || {};
 let sb = null, user = null, me = null;
 let equipe = [], clientes = [], vendas = [], lanc = [], produtos = [], movs = [], fixos = [], hist = [], ativs = [], EMP = null;
 let view = "painel", mes = mesAtual();
-const F = { vBusca:"", vStatus:"", vVend:"", vServ:"", cBusca:"", cStatus:"", cModo:"carteira", rPer:"semana", crmVend:"", crmBusca:"", lTipo:"" };
+const F = { vBusca:"", vStatus:"", vVend:"", vServ:"", cBusca:"", cStatus:"", cModo:"carteira", scMot:"", rPer:"semana", crmVend:"", crmBusca:"", lTipo:"" };
 
 const ST_VENDA = { pendente:"Pendente", pago:"Pago", enviado:"Enviado", entregue:"Entregue", cancelado:"Cancelado" };
 const ST_CLI   = { lead:"Lead", contato:"Contato feito", agendado:"Reunião agendada", negociando:"Negociando", cliente:"Cliente", perdido:"Perdido" };
@@ -1110,6 +1176,7 @@ async function baixaEstoque(venda, porCor){
 function telaClientes(){
   if (F.cModo === "ranking") return telaRanking();
   if (F.cModo === "crm") return telaCRM();
+  if (F.cModo === "semcontato") return telaSemContato();
   const q = F.cBusca.toLowerCase();
   const total = id => soma(vendasValidas(vendas.filter(v => v.cliente_id === id)), v => v.valor);
   const lista = clientes.filter(c => (!F.cStatus || c.status === F.cStatus)
@@ -1134,7 +1201,8 @@ function abrirCliente(id){
   const hist = vendas.filter(v => v.cliente_id === id);
   const tz = zap(c.telefone);
   modal(id ? c.empresa : "Novo cliente", `
-    ${id ? `<div class="qa">${tz ? (primeiraAbordagem(c) ? `<a class="btn sm" style="background:#25D366" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-abordar="${c.id}">💬 Abordar no WhatsApp</a>` : `<a class="btn sm" style="background:#25D366" href="${tz}" target="_blank" rel="noopener">WhatsApp</a>`) : ""}${c.google_link ? `<a class="btn ghost sm" href="${esc(c.google_link)}" target="_blank" rel="noopener">Ver no Google</a>` : ""}<button type="button" class="btn ghost sm" id="vendaCli">+ Venda</button></div>` : ""}
+    ${id ? `<div class="qa">${tz ? (primeiraAbordagem(c) ? `<a class="btn sm" style="background:#25D366" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-abordar="${c.id}">💬 Abordar no WhatsApp</a><button type="button" class="btn ghost sm" id="editMsgCli" title="Editar o texto antes de enviar">✏️ Editar mensagem</button>` : `<a class="btn sm" style="background:#25D366" href="${tz}" target="_blank" rel="noopener">WhatsApp</a>`) : ""}${c.google_link ? `<a class="btn ghost sm" href="${esc(c.google_link)}" target="_blank" rel="noopener">Ver no Google</a>` : ""}<button type="button" class="btn ghost sm" id="vendaCli">+ Venda</button><button type="button" class="btn ghost sm" id="scCli">${c.sem_contato ? "✏️ Sem contato" : "📍 Sem contato"}</button></div>
+    ${c.sem_contato ? `<div class="vinc old" style="margin-top:10px"><span>📍 Na lista <b>Sem contato</b>: ${motivosSC(c).map(k => MOT_SC[k]).join(", ") || "—"}.</span> <button type="button" class="btn ghost sm" id="scSair">Tirar da lista</button></div>` : ""}` : ""}
     <label class="f"><span>Empresa</span></label>
     <div class="ac"><input class="in" name="empresa" required value="${esc(c.empresa||"")}" placeholder="Digite o nome — busca no Google" autocomplete="off"></div>
     <div id="vincBox"></div>
@@ -1188,6 +1256,9 @@ function abrirCliente(id){
     }
   });
   const b = $("#vendaCli"); if (b) b.onclick = () => { $("#dlg").close(); abrirVenda(null, id); };
+  const em = $("#editMsgCli"); if (em) em.onclick = () => editarMsgWa({ c });
+  const sc = $("#scCli"); if (sc) sc.onclick = () => marcarSemContato({ c });
+  const ss = $("#scSair"); if (ss) ss.onclick = () => { $("#dlg").close(); sairSemContato(c, null, c.empresa + " saiu da lista Sem contato"); };
   if (id) {
     const desenhar = () => {
       const as = ativs.filter(a => a.cliente_id === id).sort((a, b) => (a.feito - b.feito) || (a.feito ? (b.quando > a.quando ? 1 : -1) : (a.quando > b.quando ? 1 : -1)));
@@ -1403,7 +1474,41 @@ function abrirProduto(id){
 const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 const fmtData = d => d ? d.split("-").reverse().slice(0, 2).join("/") : "—";
 function abasClientes(){
-  return `<div class="seg"><button data-cm="carteira" class="${F.cModo==="carteira"?"on":""}">Carteira</button><button data-cm="crm" class="${F.cModo==="crm"?"on":""}">Funil (CRM)</button><button data-cm="ranking" class="${F.cModo==="ranking"?"on":""}">🏆 Ranking Google</button></div>`;
+  return `<div class="seg"><button data-cm="carteira" class="${F.cModo==="carteira"?"on":""}">Carteira</button><button data-cm="crm" class="${F.cModo==="crm"?"on":""}">Funil (CRM)</button><button data-cm="ranking" class="${F.cModo==="ranking"?"on":""}">🏆 Ranking Google</button><button data-cm="semcontato" class="${F.cModo==="semcontato"?"on":""}">📍 Sem contato${semContato().length ? " · " + semContato().length : ""}</button></div>`;
+}
+function telaSemContato(){
+  const todos = semContato();
+  const lista = todos.filter(c => !F.scMot || motivosSC(c).includes(F.scMot));
+  const porCidade = {};
+  lista.forEach(c => { const k = (c.cidade || "Sem cidade").trim(); (porCidade[k] = porCidade[k] || []).push(c); });
+  const cidades = Object.keys(porCidade).sort((a, b) => porCidade[b].length - porCidade[a].length || a.localeCompare(b));
+  const rota = c => c.place_id ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(c.empresa + (c.cidade ? " " + c.cidade : ""))}&destination_place_id=${encodeURIComponent(c.place_id)}`
+    : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent([c.empresa, c.cidade].filter(Boolean).join(" "))}`;
+  const linha = c => { const u = ultAvalCli(c.id); return `<div class="li sc" data-cli="${c.id}">
+      <div style="min-width:0">
+        <div class="t">${esc(c.empresa)}</div>
+        <div class="s">${[c.segmento, u ? `⭐ ${u.rating != null ? String(u.rating).replace(".", ",") : "—"} · ${u.total} avaliações` : "", c.telefone ? "📞 " + c.telefone + (motivosSC(c).includes("numero") ? " (não funciona)" : celular(c.telefone) ? "" : " (fixo)") : "sem telefone", c.sem_contato_em ? "marcada em " + new Date(c.sem_contato_em).toLocaleDateString("pt-BR") : ""].filter(Boolean).map(esc).join(" · ")}</div>
+        <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px">${motivosSC(c).map(k => `<span class="pill p-oport">${MOT_SC[k]}</span>`).join("")}<span class="pill p-${c.status}">${ST_CLI[c.status]}</span></div>
+      </div>
+      <div class="scact">
+        <a class="btn ghost sm" href="${esc(rota(c))}" target="_blank" rel="noopener" data-stop>🗺️ Rota</a>
+        ${c.google_link ? `<a class="btn ghost sm" href="${esc(c.google_link)}" target="_blank" rel="noopener" data-stop>🔗 Google</a>` : ""}
+        <button class="btn sm" data-achei="${c.id}">✅ Achei o contato</button>
+        <button class="btn ghost sm" data-scdesc="${c.id}" title="Fechou ou não vale a pena: vai para Perdido">🗑️ Descartar</button>
+      </div></div>`; };
+  $("#view").innerHTML = `
+    <div class="top"><h2>Clientes</h2>${abasClientes()}</div>
+    <div class="card" style="margin-bottom:14px"><p style="margin:0;color:var(--body);line-height:1.55">📍 Empresas que estão no Google mas <b>não dá para falar pelo WhatsApp</b> (sem celular, número que não existe mais) ou com o <b>Google parado há anos</b>. Agrupadas por cidade para você planejar as visitas. Para colocar uma empresa aqui, toque em <b>📍</b> no card do Funil, na ficha do cliente ou na Prospecção.</p></div>
+    <div class="seg" style="margin-bottom:12px;flex-wrap:wrap"><button data-scm="" class="${!F.scMot ? "on" : ""}">Todas · ${todos.length}</button>${Object.entries(MOT_SC).map(([k, t]) => `<button data-scm="${k}" class="${F.scMot === k ? "on" : ""}">${t} · ${todos.filter(c => motivosSC(c).includes(k)).length}</button>`).join("")}</div>
+    ${cidades.length ? cidades.map(cd => `<h4 style="margin:16px 0 8px;display:flex;gap:8px;align-items:center">📍 ${esc(cd)} <span class="hint">${porCidade[cd].length} empresa${porCidade[cd].length > 1 ? "s" : ""}</span></h4>
+      <div class="list">${porCidade[cd].map(linha).join("")}</div>`).join("")
+    : `<div class="empty card"><b>${todos.length ? "Nenhuma empresa com esse motivo" : "Nenhuma empresa na lista"}</b>${todos.length ? "" : "Quando não conseguir contato com uma empresa, toque em 📍 Sem contato no card do Funil, na ficha dela ou na Prospecção."}</div>`}`;
+  ligarAbasClientes(); ligarLinhas();
+  document.querySelectorAll("[data-scm]").forEach(b => b.onclick = () => { F.scMot = b.dataset.scm; telaSemContato(); });
+  document.querySelectorAll(".sc [data-stop]").forEach(a => a.addEventListener("click", e => e.stopPropagation()));
+  document.querySelectorAll("[data-achei]").forEach(b => b.onclick = e => { e.stopPropagation(); acheiContato(clientes.find(x => x.id === +b.dataset.achei)); });
+  document.querySelectorAll("[data-scdesc]").forEach(b => b.onclick = e => { e.stopPropagation(); const c = clientes.find(x => x.id === +b.dataset.scdesc);
+    if (confirm(`Descartar ${c.empresa}? Sai da lista e vai para Perdido no funil.`)) sairSemContato(c, { status: "perdido" }, c.empresa + " descartada"); });
 }
 function ligarAbasClientes(){ document.querySelectorAll("[data-cm]").forEach(b => b.onclick = () => { F.cModo = b.dataset.cm; telaClientes(); }); }
 async function registrarAval(clienteId, rating, total){
@@ -1703,8 +1808,9 @@ function telaCRM(){
     return `<div class="kcard" draggable="true" data-k="${c.id}">
       <b>${esc(c.empresa)}</b>
       <small>${esc([c.segmento, c.cidade].filter(Boolean).join(" · ") || "—")}${av ? ` · ⭐ ${av.rating != null ? String(av.rating).replace(".", ",") : "—"} (${av.total})` : ""}</small>
+      ${c.sem_contato ? `<span class="sctag">📍 sem contato</span>` : ""}
       ${pa ? `<div class="prox ${late ? "late" : ""}">${TIPOS_ATIV[pa.tipo]} ${fmtDT(pa.quando)}${late ? " · atrasado" : ""}</div>` : ["lead","contato","agendado","negociando"].includes(c.status) ? `<div class="prox" style="color:var(--muted)">Sem próximo passo</div>` : ""}
-      <div class="kact">${zap(c.telefone) ? (primeiraAbordagem(c) ? `<a class="wa" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-stop data-abordar="${c.id}" title="Abre o WhatsApp com a 1ª mensagem pronta">💬 Abordar</a>` : `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>`) : ""}${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}</div></div>`;
+      <div class="kact">${zap(c.telefone) ? (primeiraAbordagem(c) ? `<a class="wa" href="${esc(linkWa(c.telefone, msgProspeccao(dadosCli(c))))}" target="_blank" rel="noopener" data-stop data-abordar="${c.id}" title="Abre o WhatsApp com a 1ª mensagem pronta">💬 Abordar</a><button data-stop data-emsg="${c.id}" title="Editar a mensagem antes de enviar">✏️</button>` : `<a class="wa" href="${zap(c.telefone)}" target="_blank" rel="noopener" data-stop>WhatsApp</a>`) : ""}<button data-stop data-sc="${c.id}" title="Marcar: sem WhatsApp / número não existe / Google desatualizado" style="${c.sem_contato ? "background:#FFF1E6;color:#C2410C" : ""}">${c.sem_contato ? "📍 Marcada" : "📍 Sem contato"}</button>${i > 0 ? `<button data-mv="${c.id}" data-to="${ordem[i - 1]}" title="Voltar etapa">‹</button>` : ""}${i < ordem.length - 1 ? `<button data-mv="${c.id}" data-to="${ordem[i + 1]}" title="Avançar etapa">›</button>` : ""}</div></div>`;
   };
   $("#view").innerHTML = `
     <div class="top"><h2>Clientes</h2>${abasClientes()}</div>
@@ -1722,6 +1828,8 @@ function telaCRM(){
     k.ondragstart = e => { e.dataTransfer.setData("text/plain", k.dataset.k); e.dataTransfer.effectAllowed = "move"; };
   });
   document.querySelectorAll("[data-mv]").forEach(b => b.onclick = e => { e.stopPropagation(); mover(+b.dataset.mv, b.dataset.to); });
+  document.querySelectorAll("[data-emsg]").forEach(b => b.onclick = e => { e.stopPropagation(); editarMsgWa({ c: clientes.find(x => x.id === +b.dataset.emsg) }); });
+  document.querySelectorAll("[data-sc]").forEach(b => b.onclick = e => { e.stopPropagation(); marcarSemContato({ c: clientes.find(x => x.id === +b.dataset.sc) }); });
   document.querySelectorAll(".kcol").forEach(col => {
     col.ondragover = e => { e.preventDefault(); col.classList.add("over"); };
     col.ondragleave = () => col.classList.remove("over");
@@ -1817,7 +1925,7 @@ function telaProsp(){
         <div class="s">⭐ ${p.rating != null ? String(p.rating).replace(".", ",") : "sem nota"} · <b>${p.count} avaliações</b> · ${esc(p.type)}${p.phone ? " · " + esc(p.phone) : " · sem telefone"}</div>
         <div class="s">${esc(p.address)}${p.maps ? ` · <a class="link" href="${esc(p.maps)}" target="_blank" rel="noopener">ver no Google</a>` : ""}</div>
       </div>
-      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${celular(p.phone) && (!ja || primeiraAbordagem(ja)) ? `<button class="btn sm" style="background:#25D366" data-pwa="${p.id}" title="Abre o WhatsApp com a 1ª mensagem pronta e já coloca no funil">💬 WhatsApp</button>` : ""}${ja ? `<span class="pill p-${ja.status}" style="cursor:pointer" data-cli="${ja.id}">${ST_CLI[ja.status]}</span>` : `<button class="btn ghost sm" data-imp="${p.id}">+ Lead</button>`}</div></div>`; }).join("") || `<div class="empty"><b>Nenhum resultado com esses filtros</b></div>`}</div>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${celular(p.phone) && (!ja || primeiraAbordagem(ja)) ? `<button class="btn sm" style="background:#25D366" data-pwa="${p.id}" title="Abre o WhatsApp com a 1ª mensagem pronta e já coloca no funil">💬 WhatsApp</button><button class="btn ghost sm" data-pem="${p.id}" title="Editar a mensagem antes de enviar">✏️</button>` : ""}${ja && ja.sem_contato ? `<span class="pill p-oport" style="cursor:pointer" data-cli="${ja.id}">📍 sem contato</span>` : `<button class="btn ghost sm" data-psc="${p.id}" title="Sem WhatsApp / número não existe / Google desatualizado: guarda na lista Sem contato">${celular(p.phone) ? "📍" : "📍 Sem contato"}</button>`}${ja ? `<span class="pill p-${ja.status}" style="cursor:pointer" data-cli="${ja.id}">${ST_CLI[ja.status]}</span>` : `<button class="btn ghost sm" data-imp="${p.id}">+ Lead</button>`}</div></div>`; }).join("") || `<div class="empty"><b>Nenhum resultado com esses filtros</b></div>`}</div>
     ${PROSP.token ? `<div style="text-align:center;margin-top:12px"><button class="btn ghost" id="pMais" ${buscandoProsp ? "disabled" : ""}>Buscar mais 20</button></div>` : ""}` : `
     <div class="empty card"><b>Comece escolhendo um segmento e a cidade</b>Ex.: “Barbearia” em “Barretos”. A lista vem ordenada das que têm menos avaliações para as que têm mais.</div>`}`;
   const go = () => { PROSP.seg = $("#pSeg").value; PROSP.cidade = $("#pCid").value; buscarProsp(false); };
@@ -1841,6 +1949,8 @@ function telaProsp(){
     if (c && primeiraAbordagem(c)) await registrarAbordagem(c.id);
     await carregar(); telaProsp();
   });
+  document.querySelectorAll("[data-pem]").forEach(b => b.onclick = () => { const p = PROSP.res.find(x => x.id === b.dataset.pem); if (p) editarMsgWa({ c: naCarteira(p), p }); });
+  document.querySelectorAll("[data-psc]").forEach(b => b.onclick = () => { const p = PROSP.res.find(x => x.id === b.dataset.psc); if (!p) return; const ja = naCarteira(p); marcarSemContato(ja ? { c: ja } : { p }); });
   const pm = $("#pMsg"); if (pm) pm.onclick = abrirMsgProsp;
   ligarLinhas();
 }
@@ -1956,7 +2066,7 @@ function buscaEmpresa(input, { locais = false, aoEscolher, aoDigitar }){
 /* ===================== modal genérico ===================== */
 function segVal(nome){ const b = $(`#dlg [data-seg="${nome}"] button.on`); return b ? b.dataset.val : null; }
 function modal(titulo, corpo, aoSalvar, aoExcluir){
-  const d = $("#dlg"); d._onSeg = null;
+  const d = $("#dlg"); d._onSeg = null; if (d.open) d.close();   // abrir um modal a partir de outro
   d.innerHTML = `<form method="dialog" novalidate>
     <div class="mh"><h3>${esc(titulo)}</h3><button type="button" data-x aria-label="Fechar">×</button></div>
     <div class="mb">${corpo}</div>
